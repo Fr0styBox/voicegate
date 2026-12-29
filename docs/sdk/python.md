@@ -2,7 +2,7 @@
 
 Python client for the voicegate transcription API. voicegate runs inside the firm's own cloud tenancy, so the client connects to the firm's own deployment.
 
-Some methods on this page (vocabularies, captions, account) describe the intended client surface and are not yet in `sdks/python`. [sdks/python/README.md](../../sdks/python/README.md) lists what the client implements today.
+Some methods on this page (vocabularies and account) describe the intended client surface and are not yet in `sdks/python`. [sdks/python/README.md](../../sdks/python/README.md) lists what the client implements today.
 
 ## Installation
 
@@ -46,7 +46,7 @@ client = VoicegateClient("voicegate_tenant123_abc123def456")
 ### Submit Job from URL
 
 ```python
-from voicegate import VoicegateClient, JobOptions
+from voicegate import VoicegateClient
 
 client = VoicegateClient("your_api_key")
 
@@ -58,15 +58,13 @@ print(f"Status: {job.status}")
 # With options
 job = client.submit_job_url(
     "https://example.com/audio.wav",
-    options=JobOptions(
-        language="en",
-        speakers_count=2,
-        skip_diarization=False,
-        remove_disfluencies=True,
-        filter_profanity=True,
-        callback_url="https://your-webhook.com/callback",
-        metadata="call_id=12345"
-    )
+    language="en",
+    speakers_count=2,
+    skip_diarization=False,
+    remove_disfluencies=True,
+    filter_profanity=True,
+    callback_url="https://your-webhook.com/callback",
+    metadata="call_id=12345",
 )
 ```
 
@@ -81,10 +79,8 @@ with open("audio.wav", "rb") as f:
 with open("meeting.mp3", "rb") as f:
     job = client.submit_job_file(
         f,
-        options=JobOptions(
-            language="en",
-            speakers_count=4
-        )
+        language="en",
+        speakers_count=4,
     )
 ```
 
@@ -127,12 +123,12 @@ transcript = client.get_transcript("job_abc123", poll=True, poll_interval=2)
 
 ```python
 # Get SRT captions
-srt = client.get_captions("job_abc123", format="srt")
+srt = client.get_transcript_srt("job_abc123")
 with open("captions.srt", "w") as f:
     f.write(srt)
 
 # Get VTT captions
-vtt = client.get_captions("job_abc123", format="vtt")
+vtt = client.get_transcript_vtt("job_abc123")
 ```
 
 ### Delete Job
@@ -147,32 +143,26 @@ client.delete_job("job_abc123")
 ```python
 import asyncio
 from voicegate import VoicegateStreamingClient
+from voicegate.models import FinalTranscript
 
 async def main():
     client = VoicegateStreamingClient("your_api_key")
 
-    # Connect to streaming endpoint
-    async with client.stream(
-        language="en",
-        content_type="audio/x-raw;layout=interleaved;rate=16000;format=S16LE;channels=1"
-    ) as stream:
-        # Connection established
-        print(f"Session ID: {stream.session_id}")
-
-        # Send audio chunks
+    async def audio_chunks():
         with open("audio.raw", "rb") as f:
             while chunk := f.read(4096):
-                await stream.send_audio(chunk)
+                yield chunk
 
-                # Receive transcripts
-                async for message in stream.receive():
-                    if message.type == "partial":
-                        print(f"Partial: {message.text}")
-                    elif message.type == "final":
-                        print(f"Final: {message.text}")
-
-        # Send end of stream
-        await stream.end()
+    async for message in client.stream(
+        audio_chunks(),
+        language="en",
+        content_type="audio/x-raw;encoding=signed-integer;bits=16;rate=16000;channels=1",
+    ):
+        text = "".join(element.value for element in message.elements)
+        if isinstance(message, FinalTranscript):
+            print(f"Final: {text}")
+        else:
+            print(f"Partial: {text}", end="\r")
 
 asyncio.run(main())
 ```
@@ -183,48 +173,48 @@ asyncio.run(main())
 import asyncio
 import pyaudio
 from voicegate import VoicegateStreamingClient
+from voicegate.models import FinalTranscript
 
 async def stream_from_microphone():
     client = VoicegateStreamingClient("your_api_key")
 
     # Initialize PyAudio
     p = pyaudio.PyAudio()
-    stream = p.open(
+    mic = p.open(
         format=pyaudio.paInt16,
         channels=1,
         rate=16000,
         input=True,
-        frames_per_buffer=1024
+        frames_per_buffer=1024,
     )
 
-    async with client.stream(language="en") as ws:
-        try:
-            while True:
-                # Read audio chunk
-                audio_chunk = stream.read(1024, exception_on_overflow=False)
-                await ws.send_audio(audio_chunk)
+    async def audio_chunks():
+        while True:
+            yield mic.read(1024, exception_on_overflow=False)
 
-                # Check for transcripts (non-blocking)
-                async for message in ws.receive(timeout=0.01):
-                    if message.type == "final":
-                        print(f">> {message.text}")
-                    elif message.type == "partial":
-                        print(f"   {message.text}", end="\r")
-
-        except KeyboardInterrupt:
-            pass
-        finally:
-            stream.stop_stream()
-            stream.close()
-            p.terminate()
+    try:
+        async for message in client.stream(audio_chunks(), language="en"):
+            text = "".join(element.value for element in message.elements)
+            if isinstance(message, FinalTranscript):
+                print(f"\n>> {text}")
+            else:
+                print(f"   {text}", end="\r")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        mic.stop_stream()
+        mic.close()
+        p.terminate()
 
 asyncio.run(stream_from_microphone())
 ```
 
 ## Custom Vocabulary
 
+The vocabulary methods on this page are planned and are not in `sdks/python` yet (issue #10).
+
 ```python
-# Create vocabulary
+# Create vocabulary (planned)
 vocab = client.create_vocabulary(
     phrases=["voicegate", "SONIA", "gilt", "MiFID"]
 )
@@ -233,25 +223,13 @@ print(f"Vocabulary ID: {vocab.id}")
 # Use vocabulary in job
 job = client.submit_job_url(
     "https://example.com/audio.wav",
-    options=JobOptions(
-        custom_vocabulary_id=vocab.id
-    )
+    custom_vocabulary_id=vocab.id,
 )
 
-# Or use inline vocabulary
-job = client.submit_job_url(
-    "https://example.com/audio.wav",
-    options=JobOptions(
-        custom_vocabularies=[
-            {"phrases": ["Voicegate", "Distil-Whisper"]}
-        ]
-    )
-)
-
-# List vocabularies
+# List vocabularies (planned)
 vocabs = client.list_vocabularies()
 
-# Delete vocabulary
+# Delete vocabulary (planned)
 client.delete_vocabulary(vocab.id)
 ```
 
@@ -274,10 +252,9 @@ client = VoicegateClient("your_api_key")
 try:
     job = client.get_job("job_nonexistent")
 except VoicegateError as e:
-    print(f"Error: {e.error}")
     print(f"Message: {e.message}")
-    if e.details:
-        print(f"Details: {e.details}")
+    if e.status_code is not None:
+        print(f"Status code: {e.status_code}")
 
 # Specific error types
 from voicegate.errors import (
@@ -318,19 +295,14 @@ client = VoicegateClient(
     base_url="https://voicegate.internal/speechtotext/v1"
 )
 
-# Custom timeouts
+# Custom timeout
 client = VoicegateClient(
     "your_api_key",
     timeout=60,  # seconds
-    poll_interval=2  # seconds for get_transcript(poll=True)
 )
 
-# Custom HTTP client (httpx)
-import httpx
-client = VoicegateClient(
-    "your_api_key",
-    http_client=httpx.Client(verify="/etc/ssl/certs/firm-internal-ca.pem")  # the firm's internal CA
-)
+# Polling interval is passed to the call that waits for completion
+transcript = client.get_transcript("job_abc123", poll=True, poll_interval=2)
 ```
 
 ## Type Hints
@@ -338,7 +310,7 @@ client = VoicegateClient(
 The SDK is fully typed for IDE autocomplete and type checking:
 
 ```python
-from voicegate import VoicegateClient, JobOptions, Job, Transcript
+from voicegate import VoicegateClient, Job, Transcript
 
 client: VoicegateClient = VoicegateClient("your_api_key")
 job: Job = client.submit_job_url("https://example.com/audio.wav")

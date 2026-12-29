@@ -51,6 +51,11 @@ versions may contain breaking changes.
 - API routes use the `{id}` path syntax that axum 0.8 requires; the api no
   longer panics at startup.
 - The worker image ships `models/manifest.toml` next to `fetch-models.sh`.
+- `docs/sdk/python.md` examples use the names and options the Python SDK
+  provides: `submit_job_url` / `submit_job_file` keyword arguments,
+  `get_transcript_srt` / `get_transcript_vtt`, the real streaming client and
+  error fields. Before, the page imported `JobOptions` and called
+  `get_captions`, which do not exist (#9).
 
 ### Removed
 
